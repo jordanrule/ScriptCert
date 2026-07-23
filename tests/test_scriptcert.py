@@ -11,10 +11,10 @@ from src.scriptcert import (
     NumV,
     OptChain,
     PNum,
+    PSome,
     PUndef,
     PWildcard,
     SomeExpr,
-    SomeV,
     Sub,
     UNDEF,
     check_semantic_preservation,
@@ -65,6 +65,20 @@ class ScriptCertTests(unittest.TestCase):
         undef_expr = MatchConst(OptChain(Num(3)), [(PNum(1), NumV(100))], NumV(-10))
         self.assertEqual(eval_expr(undef_expr), NumV(-10))
         self.assertTrue(check_semantic_preservation(undef_expr))
+
+        some_expr = MatchConst(SomeExpr(Num(3)), [(PSome(), NumV(77)), (PWildcard(), NumV(-1))], NumV(0))
+        self.assertEqual(eval_expr(some_expr), NumV(77))
+        self.assertTrue(check_semantic_preservation(some_expr))
+
+    def test_pattern_matching_first_match_wins(self) -> None:
+        expr = MatchConst(
+            SomeExpr(Num(5)),
+            [(PSome(), NumV(1)), (PWildcard(), NumV(2))],
+            NumV(0),
+        )
+        self.assertEqual(eval_expr(expr), NumV(1))
+        self.assertEqual(run_program(compile_expr(expr)), [NumV(1)])
+        self.assertTrue(check_semantic_preservation(expr))
 
     def test_parser_for_new_ops(self) -> None:
         expr = parse_expr(["sub", ["mul", 6, ["neg", 2]], ["add", 1, 1]])

@@ -1,0 +1,17 @@
+[
+  {
+    "feature": "Optional chaining (`?.`)",
+    "proposal_url": "https://github.com/tc39/proposal-optional-chaining",
+    "expected_status": "finished",
+    "local_scope": "Implemented (subset)",
+    "proof_status": "compile_correct proved"
+  },
+  {
+    "feature": "Pattern matching",
+    "proposal_url": "https://github.com/tc39/proposal-pattern-matching",
+    "expected_status": "proposal",
+    "local_scope": "Implemented (constant-result subset)",
+    "proof_status": "compile_correct proved"
+  }
+]
+

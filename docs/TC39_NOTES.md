@@ -31,6 +31,42 @@ This table tracks how language features map into ScriptCert artifacts and proof 
 | --- | --- | --- | --- | --- | --- | --- |
 | Arithmetic expressions (`Number`, `+`, `-`, `*`, unary `-`) | Baseline ECMAScript (no active proposal link) | Included in standard | Implemented | `coq/JsPearl.v`, `src/scriptcert.py` | `compile_correct` proved | Current verified core |
 | Optional chaining (`?.`) | https://github.com/tc39/proposal-optional-chaining | Standardized (ES2020) | Implemented (subset) | `coq/JsPearl.v`, `src/scriptcert.py` | `compile_correct` proved | Modeled as `some`/`opt_chain` for short-circuit behavior |
-| Pattern matching | https://github.com/tc39/proposal-pattern-matching | Proposal stage tracked in repo | Implemented (constant-result subset) | `coq/JsPearl.v`, `src/scriptcert.py` | `compile_correct` proved | Matches values to constant branch results |
+| Pattern matching | https://github.com/tc39/proposal-pattern-matching | Proposal; verify live stage upstream | Implemented (constant-result subset) | `coq/JsPearl.v`, `src/scriptcert.py` | `compile_correct` proved | Models first-match selection over already evaluated values; syntax churn outside this subset does not force a proof change here |
 
 Stages change over time; this matrix treats the TC39 repository as the source of truth.
+
+## Local audit result
+
+- The repository's implemented TC39-linked surface is still internally aligned across `coq/JsPearl.v`, `src/scriptcert.py`, and `tests/test_scriptcert.py`.
+- No proof delta was identified for the currently modeled subset: arithmetic, the `some`/`opt_chain` pearl encoding of optional chaining, and constant-result pattern matching.
+- A proof update becomes necessary when this repo adopts additional TC39 semantics, not merely when an upstream proposal changes stage labels or surface syntax outside the modeled subset.
+
+## Direct verification workflow
+
+Machine-readable source of truth for the checked rows: `docs/tc39_manifest.json`
+
+Verifier:
+
+```bash
+python3 -m src.tc39_audit
+```
+
+The verifier prefers a local checkout at `vendor/tc39-proposals` when present; otherwise it fetches the canonical TC39 proposal index from GitHub.
+
+### Using a submodule
+
+A submodule is useful if you want each upstream TC39 snapshot pinned in this repository's history:
+
+```bash
+git submodule add https://github.com/tc39/proposals.git vendor/tc39-proposals
+python3 -m src.tc39_audit --proposals-dir vendor/tc39-proposals
+```
+
+To refresh the pinned snapshot later:
+
+```bash
+git submodule update --remote --merge vendor/tc39-proposals
+```
+
+This is intentionally optional because submodules give reproducibility, not automatic live tracking.
+

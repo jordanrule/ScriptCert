@@ -34,6 +34,8 @@ In `coq/JsPearl.v`, we prove that running compiled code yields the same value as
 
 This is the central semantic-preservation theorem for this miniature compiler.
 
+A local audit of the TC39-linked surface in this repository found no semantic drift that requires changing `compile_correct`; the current proof still matches the implemented optional-chaining and constant-result pattern-matching subsets.
+
 ## Repository layout
 
 - `coq/JsPearl.v`: AST, source semantics, target machine, compiler, and correctness proof.
@@ -43,7 +45,7 @@ This is the central semantic-preservation theorem for this miniature compiler.
 - `docs/COMPCERT_NOTES.md`: CompCert best-practice notes used in this pearl.
 - `docs/TC39_NOTES.md`: TC39 process notes plus the feature-trace matrix.
 - `THIRD_PARTY_NOTICES.md`: third-party standards/process attributions.
-- `LICENSE`: canonical GNU GPL v3.0-or-later licensing for this repository.
+- `LICENSE`: canonical BSD 2-Clause licensing for this repository.
 
 ## TC39 feature-trace matrix
 
@@ -88,6 +90,49 @@ If Coq is installed:
 coqc coq/JsPearl.v
 ```
 
+## Verify against TC39 directly
+
+This repo now includes a machine-readable TC39 manifest in `docs/tc39_manifest.json` and a verifier in `src/tc39_audit.py`.
+
+Run a direct check against the live `tc39/proposals` repository:
+
+```bash
+python3 -m src.tc39_audit
+```
+
+Or use the `Makefile` target:
+
+```bash
+make tc39-check
+```
+
+### Optional local checkout or submodule
+
+You *can* use a git submodule for reproducible, pinned snapshots of `tc39/proposals`, but note the trade-off: a submodule is not automatically "live" tracking. You must periodically update it.
+
+Add the submodule:
+
+```bash
+git submodule add https://github.com/tc39/proposals.git vendor/tc39-proposals
+```
+
+Verify against that local snapshot:
+
+```bash
+python3 -m src.tc39_audit --proposals-dir vendor/tc39-proposals
+```
+
+Refresh the snapshot later:
+
+```bash
+git submodule update --remote --merge vendor/tc39-proposals
+python3 -m src.tc39_audit --proposals-dir vendor/tc39-proposals
+```
+
+Recommended workflow:
+- use the live check when you want the freshest TC39 status,
+- use a submodule when you want reviewable, reproducible upstream snapshots in this repo.
+
 ## Approach in plain language
 
 This project starts from the behavior we want to preserve, not from optimization tricks.
@@ -101,5 +146,5 @@ That is the same high-level discipline used by CompCert, scaled down to a JavaSc
 
 ## License
 
-This project is licensed under the GNU General Public License, version 3 or any later version. See `LICENSE`.
+This project is licensed under the BSD 2-Clause License. See `LICENSE`.
 
