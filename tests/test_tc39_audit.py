@@ -8,6 +8,18 @@ from src.tc39_audit import audit_entries, build_upstream_index, extract_upstream
 
 
 class Tc39AuditTests(unittest.TestCase):
+    def test_extract_entries_from_split_stage_file(self) -> None:
+        stage_1 = """
+# Stage 1 Proposals
+[matching]: https://github.com/tc39/proposal-pattern-matching
+
+- [Pattern matching][matching]
+"""
+        entries = extract_upstream_entries(stage_1, "stage-1-proposals.md")
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].proposal_url, "https://github.com/tc39/proposal-pattern-matching")
+        self.assertEqual(entries[0].stage, "stage 1")
+
     def test_extract_entries_from_stage_readme(self) -> None:
         readme = """
 # Proposals
@@ -34,7 +46,7 @@ class Tc39AuditTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             manifest_path = root / "manifest.json"
-            readme_path = root / "README.md"
+            stage_1_path = root / "stage-1-proposals.md"
             finished_path = root / "finished-proposals.md"
 
             manifest_path.write_text(
@@ -54,10 +66,9 @@ class Tc39AuditTests(unittest.TestCase):
 """.strip(),
                 encoding="utf-8",
             )
-            readme_path.write_text(
+            stage_1_path.write_text(
                 """
-# Proposals
-## Stage 2 Proposals
+# Stage 1 Proposals
 - [Pattern Matching](https://github.com/tc39/proposal-pattern-matching)
 """.strip(),
                 encoding="utf-8",
@@ -73,7 +84,7 @@ class Tc39AuditTests(unittest.TestCase):
             manifest = parse_manifest(manifest_path)
             index = build_upstream_index(
                 {
-                    "README.md": readme_path.read_text(encoding="utf-8"),
+                    "stage-1-proposals.md": stage_1_path.read_text(encoding="utf-8"),
                     "finished-proposals.md": finished_path.read_text(encoding="utf-8"),
                 }
             )
@@ -83,6 +94,23 @@ class Tc39AuditTests(unittest.TestCase):
         statuses = {result.feature: result.observed_status for result in results}
         self.assertEqual(statuses["Optional chaining"], "finished")
         self.assertEqual(statuses["Pattern matching"], "proposal")
+
+    def test_build_upstream_index_prefers_finished_over_stage_entries(self) -> None:
+        stage_3 = """
+# Stage 3 Proposals
+- [Optional Chaining](https://github.com/tc39/proposal-optional-chaining)
+"""
+        finished = """
+# Finished Proposals
+- [Optional Chaining](https://github.com/tc39/proposal-optional-chaining)
+"""
+        index = build_upstream_index(
+            {
+                "stage-3-proposals.md": stage_3,
+                "finished-proposals.md": finished,
+            }
+        )
+        self.assertEqual(index["https://github.com/tc39/proposal-optional-chaining"].stage, "finished")
 
 
 if __name__ == "__main__":

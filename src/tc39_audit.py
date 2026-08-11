@@ -15,10 +15,14 @@ DEFAULT_MANIFEST = ROOT / "docs" / "tc39_manifest.json"
 DEFAULT_SUBMODULE_DIR = ROOT / "vendor" / "tc39-proposals"
 REMOTE_FILES = {
     "README.md": "https://raw.githubusercontent.com/tc39/proposals/main/README.md",
+    "stage-0-proposals.md": "https://raw.githubusercontent.com/tc39/proposals/main/stage-0-proposals.md",
+    "stage-1-proposals.md": "https://raw.githubusercontent.com/tc39/proposals/main/stage-1-proposals.md",
     "finished-proposals.md": "https://raw.githubusercontent.com/tc39/proposals/main/finished-proposals.md",
+    "inactive-proposals.md": "https://raw.githubusercontent.com/tc39/proposals/main/inactive-proposals.md",
 }
 PROPOSAL_URL_RE = re.compile(r"https://github\.com/tc39/[A-Za-z0-9._-]+/?")
 STAGE_HEADING_RE = re.compile(r"stage\s+([0-3])", re.IGNORECASE)
+STAGE_SOURCE_RE = re.compile(r"stage-([0-3])-proposals\.md$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -70,6 +74,18 @@ def classify_stage(stage: str) -> str:
     return normalized
 
 
+def stage_from_source_name(source_name: str) -> str:
+    normalized = source_name.lower()
+    if normalized == "finished-proposals.md":
+        return "finished"
+    if normalized == "inactive-proposals.md":
+        return "inactive"
+    match = STAGE_SOURCE_RE.search(normalized)
+    if match:
+        return f"stage {match.group(1)}"
+    return ""
+
+
 def parse_manifest(path: Path) -> list[ManifestEntry]:
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, list):
@@ -97,7 +113,7 @@ def extract_upstream_entries(markdown: str, source_name: str) -> list[UpstreamPr
     entries: list[UpstreamProposalEntry] = []
     current_heading = ""
     current_stage = ""
-    default_stage = "finished" if source_name == "finished-proposals.md" else ""
+    default_stage = stage_from_source_name(source_name)
 
     for raw_line in markdown.splitlines():
         line = raw_line.strip()
@@ -121,12 +137,32 @@ def extract_upstream_entries(markdown: str, source_name: str) -> list[UpstreamPr
 
 
 def heading_to_stage(heading: str, source_name: str) -> str:
-    if source_name == "finished-proposals.md" or "finished" in heading.lower():
+    stage_from_source = stage_from_source_name(source_name)
+    if stage_from_source:
+        return stage_from_source
+    if "finished" in heading.lower():
         return "finished"
     match = STAGE_HEADING_RE.search(heading)
     if match:
         return f"stage {match.group(1)}"
     return ""
+
+
+def stage_rank(stage: str) -> int:
+    normalized = stage.strip().lower()
+    if normalized == "finished":
+        return 5
+    if normalized == "stage 3":
+        return 4
+    if normalized == "stage 2":
+        return 3
+    if normalized == "stage 1":
+        return 2
+    if normalized == "stage 0":
+        return 1
+    if normalized == "inactive":
+        return 0
+    return -1
 
 
 def load_local_upstream_documents(proposals_dir: Path) -> dict[str, str]:
@@ -168,7 +204,9 @@ def build_upstream_index(documents: dict[str, str]) -> dict[str, UpstreamProposa
     index: dict[str, UpstreamProposalEntry] = {}
     for source_name, markdown in documents.items():
         for entry in extract_upstream_entries(markdown, source_name):
-            index.setdefault(entry.proposal_url, entry)
+            existing = index.get(entry.proposal_url)
+            if existing is None or stage_rank(entry.stage) > stage_rank(existing.stage):
+                index[entry.proposal_url] = entry
     return index
 
 
