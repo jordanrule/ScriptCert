@@ -147,4 +147,3 @@ That is the same high-level discipline used by CompCert, scaled down to a JavaSc
 ## License
 
 This project is licensed under the BSD 2-Clause License. See `LICENSE`.
-
