@@ -1,0 +1,43 @@
+name: TC39 check
+
+# Weekly audit of docs/tc39_manifest.json against the live tc39/proposals
+# repository and the Coq proof's expr constructors (see src/tc39_audit.py).
+# A failure means a tracked proposal changed stage, the upstream format
+# changed, or the proof gained a construct that the manifest does not trace.
+
+on:
+  schedule:
+    - cron: "17 14 * * 1" # Mondays 14:17 UTC
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "coq/**"
+      - "docs/tc39_manifest.json"
+      - "src/tc39_audit.py"
+      - "tests/test_tc39_audit.py"
+      - ".github/workflows/tc39-check.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tc39-check
+  cancel-in-progress: false
+
+jobs:
+  tc39-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Unit tests
+        run: make test
+
+      - name: Audit against live tc39/proposals
+        run: make tc39-check

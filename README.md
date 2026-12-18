@@ -119,6 +119,8 @@ Or use the `Makefile` target:
 make tc39-check
 ```
 
+The same check runs in GitHub Actions (`.github/workflows/tc39-check.yml`) every Monday, on demand from the Actions tab, and on pushes to `main` that touch the proof, manifest or auditor.
+
 ### Optional local checkout or submodule
 
 You *can* use a git submodule for reproducible, pinned snapshots of `tc39/proposals`, but note the trade-off: a submodule is not automatically "live" tracking. You must periodically update it.
