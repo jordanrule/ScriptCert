@@ -15,8 +15,30 @@ from scriptcert import (
 )
 
 
+EXPRESSION_FORMS = """expression forms (JSON):
+  numbers                    7
+  literals                   "null", "undef" (or "undefined")
+  arithmetic                 ["add" | "sub" | "mul", lhs, rhs], ["neg", e]
+  objects                    ["obj", [["a", e], ...]]            {a: e, ...}
+  member access              ["get", e, "a"]                     e.a
+  optional chaining          ["opt_get", e, "a", "b", ...]       e?.a.b...
+  abstract optional chaining ["some", e], ["opt_chain", e]
+  throw expressions          ["throw", e]
+  pattern matching           ["match", e, [[pattern, value], ...], default]
+                             patterns: ["num", n], "some", "undef", "null", "_"
+                             values: numbers, "undef", "null", ["some", v], {"a": v}
+
+output: source completion, compiled program, target machine state, and the
+semantic-preservation check (compile_correct on this input).
+"""
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ScriptCert pearl runner")
+    parser = argparse.ArgumentParser(
+        description="ScriptCert pearl runner",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=EXPRESSION_FORMS,
+    )
     parser.add_argument(
         "--expr",
         required=True,

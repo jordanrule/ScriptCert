@@ -58,6 +58,13 @@ The fragment (number literals, `null`, `undefined`, object literals with spread,
 
 Machine-readable source of truth for the checked rows: `docs/tc39_manifest.json`
 
+The verifier (`src/tc39_audit.py`, also run weekly by `.github/workflows/tc39-check.yml`) checks that:
+
+- every proposal-backed manifest row is at its **exact** expected stage upstream (`stage 0`, `stage 1`, `stage 2`, `stage 2.7`, `stage 3`, `finished` or `inactive`), so a proposal changing stage is reported;
+- baseline ECMAScript rows have no proposal URL;
+- every `Inductive expr` constructor in `coq/JsPearl.v` is traced by exactly one manifest row, so a new language form cannot enter the proof without a TC39 trace;
+- every upstream index file yields proposals, so a change in the upstream format fails the audit instead of being skipped.
+
 Verifier:
 
 ```bash
