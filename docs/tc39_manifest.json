@@ -8,12 +8,28 @@
     "proof_status": "compile_correct proved"
   },
   {
+    "feature": "Objects and member access (`null`, `undefined`, `{}`, `e.key`)",
+    "proposal_url": null,
+    "expected_status": "baseline",
+    "coq_constructors": ["ENull", "EUndef", "EObjEmpty", "EGet"],
+    "local_scope": "Implemented (immutable own data properties; no heap identity, prototypes or accessors)",
+    "proof_status": "compile_correct and get_nullish_throws proved"
+  },
+  {
+    "feature": "Object spread in literals (`{...base, key: e}`)",
+    "proposal_url": "https://github.com/tc39/proposal-object-rest-spread",
+    "expected_status": "finished",
+    "coq_constructors": ["EObjExtend"],
+    "local_scope": "Implemented (spread of one base then one property; object literals are chains from `{}`; no rest patterns)",
+    "proof_status": "compile_correct proved"
+  },
+  {
     "feature": "Optional chaining (`?.`)",
     "proposal_url": "https://github.com/tc39/proposal-optional-chaining",
     "expected_status": "finished",
-    "coq_constructors": ["ESome", "EOptChain"],
-    "local_scope": "Implemented (subset)",
-    "proof_status": "compile_correct proved"
+    "coq_constructors": ["ESome", "EOptChain", "EOptGet"],
+    "local_scope": "Implemented (property access `e?.k.k2...kn` with whole-chain short-circuiting; also the abstract `some`/`opt_chain` encoding; no optional calls or computed keys)",
+    "proof_status": "compile_correct, opt_get_short_circuits and opt_get_agrees_with_get proved"
   },
   {
     "feature": "Pattern matching",

@@ -23,18 +23,24 @@ The current pearl models a tiny JavaScript-like expression language:
 - subtraction (`a - b`)
 - multiplication (`a * b`)
 - unary negation (`-a`)
-- optional chaining on `some(...)` wrappers (`receiver?.value` as `opt_chain`)
+- `null`, `undefined`, and object literals with spread (`{a: e}`, `{...base, a: e}`)
+- member access (`e.a`), which throws a `TypeError` on `null` or `undefined`
+- optional chaining on property access (`e?.a.b.c`): a `null` or `undefined` base
+  short-circuits the *whole* chain to `undefined`, while `(e?.a).b` still throws
+- the earlier abstract optional-chaining encoding over `some(...)` wrappers (`opt_chain`)
 - `throw` in expression position (`throw`), with ECMAScript-style completion records
   so an abrupt completion propagates left to right through every enclosing expression
 - pattern matching with constant branch results (`match`)
 
-The compiler translates expressions into a stack-machine program whose machine state is either a normal stack or a thrown value.
+The compiler translates expressions into a stack-machine program whose machine state is either a normal stack or a thrown value. An optional chain compiles to a structured short-circuit block (`IOptBlock`, in the style of WebAssembly's structured control flow). If the value on top of the stack is `null` or `undefined`, it becomes `undefined` and the block's member accesses are skipped.
+
+Objects are immutable records of own data properties. There is no heap, object identity, prototype chain or getter. Nothing in the language can mutate an object or observe its identity, so these omissions don't change any result. Member access on other primitives (numbers) yields `undefined`, because there are no prototypes.
 
 In `coq/JsPearl.v`, we prove that running compiled code produces the same completion as directly evaluating the source expression:
 
 `run (compile e) (MNormal []) = Some (continue_with (eval e) [])`
 
-Here `eval e` is a completion (`CNormal v` or `CThrow v`), and `continue_with` maps it to the matching machine state (`MNormal [v]` or `MThrow v`). This is the central semantic-preservation theorem for this miniature compiler. The proof also covers `compile_correct_throw_free` (throw-free programs end with exactly `MNormal [v]`), determinism, and progress (`compile_never_stuck`); see `PROOF_EXTENSIONS.md`.
+Here `eval e` is a completion (`CNormal v` or `CThrow v`), and `continue_with` maps it to the matching machine state (`MNormal [v]` or `MThrow v`). This is the central semantic-preservation theorem for this miniature compiler. The proof also covers `compile_correct_throw_free` (throw-free programs end with exactly `MNormal [v]`), determinism, and progress (`compile_never_stuck`). For optional chaining it proves `opt_get_short_circuits`, `get_nullish_throws` and `opt_get_agrees_with_get` (on a non-nullish base, `e?.a.b` behaves exactly like `e.a.b`); see `PROOF_EXTENSIONS.md`.
 
 An audit against `tc39/proposals` (snapshot `442c38c`, 2026-12-02) found that the proof was ahead of its documentation: `EThrow` models the Stage 2 `throw` expressions proposal but was not listed. The manifest and docs now trace it. `compile_correct` needed no change; it already covers all four modelled features. The audit now fails if any `expr` constructor in the proof is not traced by the manifest.
 
@@ -46,6 +52,7 @@ An audit against `tc39/proposals` (snapshot `442c38c`, 2026-12-02) found that th
 - `src/main.py`: small CLI for compiling and running sample expressions.
 - `tests/test_scriptcert.py`: regression and property-style checks over sample trees.
 - `tests/test_tc39_audit.py`: auditor tests, using fixtures in the real upstream layout.
+- `tests/test_js_differential.py`: compares the object and optional-chaining fragment with Node.js on 1,500 random expressions; skipped when `node` is not installed.
 - `docs/COMPCERT_NOTES.md`: CompCert best-practice notes used in this pearl.
 - `docs/TC39_NOTES.md`: TC39 process notes plus the feature-trace matrix.
 - `THIRD_PARTY_NOTICES.md`: third-party standards/process attributions.
@@ -58,7 +65,9 @@ Canonical matrix: `docs/TC39_NOTES.md`
 | Feature | ScriptCert status | Proof status |
 | --- | --- | --- |
 | Arithmetic expressions (`Number`, `+`, `-`, `*`, unary `-`) | Implemented | `compile_correct` proved |
-| Optional chaining (`?.`) | Implemented (pearl subset) | `compile_correct` proved |
+| Objects and member access (`null`, `undefined`, `{}`, `e.a`) | Implemented (immutable own data properties) | `compile_correct`, `get_nullish_throws` proved |
+| Object spread in literals (`{...base, a: e}`) | Implemented (one base, then one property) | `compile_correct` proved |
+| Optional chaining (`?.`) | Implemented (property access with whole-chain short-circuiting; no optional calls or computed keys) | `compile_correct`, `opt_get_short_circuits`, `opt_get_agrees_with_get` proved |
 | `throw` expressions | Implemented (throw in expression position; no `catch`) | `compile_correct`, `compile_correct_throw_free` proved |
 | Pattern matching | Implemented (constant-result pearl subset) | `compile_correct` proved |
 
@@ -74,13 +83,18 @@ Try the CLI:
 
 ```bash
 python3 src/main.py --expr '["match", ["opt_chain", ["some", ["add", 3, 4]]], [[["num", 7], 10], ["undef", 20], ["_", -1]], 0]'
+python3 src/main.py --expr '["opt_get", "null", "a", "b"]'          # null?.a.b    -> undefined
+python3 src/main.py --expr '["get", ["opt_get", "null", "a"], "b"]'   # (null?.a).b  -> TypeError
 ```
 
 Expression forms currently supported:
 - arithmetic: `add`, `sub`, `mul`, `neg`
-- optional chaining subset: `some`, `opt_chain`
+- literals: `"null"`, `"undef"` (or `"undefined"`)
+- objects: `["obj", [["a", expr], ...]]` for `{a: expr, ...}`
+- member access: `["get", receiver, "a"]` for `receiver.a`
+- optional chaining: `["opt_get", receiver, "a", "b", ...]` for `receiver?.a.b...`; also the abstract `some` / `opt_chain` encoding
 - throw expressions: `throw` (for example `["add", 1, ["throw", 9]]`)
-- pattern matching subset: `match` with arms `[[pattern, constantValue], ...]`
+- pattern matching subset: `match` with arms `[[pattern, constantValue], ...]`; patterns include `"null"`, and constant values can be objects written as JSON (`{"a": 1}`)
 
 Expected output includes:
 - source completion (`normal(...)` or `throw(...)`),

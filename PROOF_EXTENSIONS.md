@@ -106,10 +106,45 @@ Lemma compile_never_stuck : forall e st,
 
 **Purpose:** **Progress lemma** — compiled code never gets stuck (always terminates or throws). Guarantees each instruction can execute on any well-formed machine state.
 
+## Object Model and Optional Chaining
+
+### Values and expressions
+
+- `VNull`, `VObj : list (string * value) -> value` (own data properties, newest definition first) and `VTypeError` (the TypeError a failed member access throws).
+- `ENull`, `EUndef`, `EObjEmpty`, `EObjExtend base key e` (`{...base, key: e}`), `EGet e key` (`e.key`) and `EOptGet e key rest` (`e?.key.rest...`).
+- `get_prop` follows ECMA-262 member access plus GetValue: a `null`/`undefined` base throws, an object yields its own property or `undefined`, and other primitives yield `undefined` (no prototypes).
+
+### Target machine
+
+- `IObjExtend key`, `IGet key` and the structured block `IOptBlock body`. If the value on top of the stack is nullish, it becomes `undefined` and `body` is skipped; otherwise `body` runs.
+- `run` is `run_with exec_instr`, where `run_with` is parameterised by the single-instruction executor. This lets `exec_instr` run a block body while staying structurally recursive (Coq does not accept a mutual fixpoint between `instr` and `list instr`).
+
+### Theorems
+
+```coq
+Theorem opt_get_short_circuits : forall e key rest v,
+  eval e = CNormal v -> is_nullish v = true ->
+  eval (EOptGet e key rest) = CNormal VUndef.
+
+Theorem get_nullish_throws : forall e key v,
+  eval e = CNormal v -> is_nullish v = true ->
+  eval (EGet e key) = CThrow VTypeError.
+
+Theorem opt_get_agrees_with_get : forall e key rest v,
+  eval e = CNormal v -> is_nullish v = false ->
+  eval (EOptGet e key rest) = eval (get_path e (key :: rest)).
+```
+
+Together these characterise `e?.a.b.c` as ECMA-262 does: `undefined` when `e` is nullish, and exactly `e.a.b.c` otherwise, with `e` evaluated once. The `Example`s at the end of `JsPearl.v` pin down the difference between `null?.a.b` (undefined) and `(null?.a).b` (TypeError).
+
+`throws_expr` treats `EGet` as possibly throwing and `EOptGet e key []` as throwing only if `e` might, because the guard makes `e?.key` safe; `get_prop_non_nullish` supports that case of `throws_expr_false_implies_eval_normal`.
+
 ## Helper Lemmas
 
 - **`run_throw`:** Proves that thrown machine states remain thrown through instruction sequences.
 - **`run_app`:** Concatenation associativity for program execution, now handling thrown states.
+- **`run_single`, `run_seq1`, `run_seq2`:** Compiled operands followed by one instruction. They factor out the per-constructor cases of `compile_correct_aux`.
+- **`run_get_chain`, `exec_opt_block`:** The member-access chain inside an optional block, and the block's guard.
 
 ## TC39 Alignment Justification
 
@@ -122,7 +157,7 @@ These extensions follow ECMAScript specification patterns:
 
 ## Compatibility with Python Implementation
 
-`src/scriptcert.py` mirrors the completion semantics:
+`src/scriptcert.py` mirrors the completion semantics and the object model (`ObjV`, `Get`, `OptGet`, `IOptBlock`):
 - `evaluate` returns `Normal(v)` / `Thrown(v)` (Coq `eval`), and `execute` returns `MNormal(stack)` / `MThrow(v)` (Coq `run`).
 - `Throw` / `IThrow` mirror `EThrow` / `IThrow`, and `throws_expr` mirrors the Coq predicate.
 - `check_semantic_preservation` checks the executable form of `compile_correct`: `execute(compile(e)) == continue_with(evaluate(e), ())`.
@@ -130,7 +165,7 @@ These extensions follow ECMAScript specification patterns:
 
 ## Future Directions
 
-1. **Object/Reference Model:** Add property access and object identity for optional-chaining spec alignment.
+1. **Object/Reference Model:** Property access is implemented (see above). Still missing: a heap with object identity and mutation, prototypes, accessors, optional calls (`f?.()`) and computed keys (`e?.[k]`).
 2. **Coercion Layer:** Introduce `ToBoolean`, `ToNumber` functions to align with ECMAScript algorithms.
 3. **Feature Flags:** Parameterize `eval`/`compile` by TC39 stage to model proposal evolution.
 4. **Refinement Theorems:** Prove promotion across TC39 stages maintains backward compatibility for unaffected fragments.

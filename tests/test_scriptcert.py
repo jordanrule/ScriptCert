@@ -3,6 +3,19 @@ from __future__ import annotations
 import unittest
 
 from src.scriptcert import (
+    NULL,
+    TYPE_ERROR,
+    Get,
+    IGet,
+    IOptBlock,
+    NullLit,
+    ObjEmpty,
+    ObjExtend,
+    ObjV,
+    OptGet,
+    PNull,
+    UndefLit,
+    render_value,
     Add,
     MNormal,
     MThrow,
@@ -189,6 +202,109 @@ class ScriptCertTests(unittest.TestCase):
             for b in leaves:
                 for expr in (Add(a, b), Sub(a, b), Mul(a, b), OptChain(Add(a, b))):
                     self.assertTrue(check_semantic_preservation(expr))
+
+
+def obj(*entries):
+    """Object literal {k1: e1, k2: e2, ...} as an ObjExtend chain."""
+    result = ObjEmpty()
+    for key, value in entries:
+        result = ObjExtend(result, key, value)
+    return result
+
+
+class ObjectModelTests(unittest.TestCase):
+    def test_object_literal_and_member_access(self) -> None:
+        expr = Get(obj(("a", Num(1)), ("b", Num(2))), "b")
+        self.assertEqual(evaluate(expr), Normal(NumV(2)))
+        self.assertTrue(check_semantic_preservation(expr))
+        self.assertEqual(evaluate(Get(obj(("a", Num(1))), "zz")), Normal(UNDEF))
+
+    def test_later_property_definition_wins(self) -> None:
+        literal = obj(("a", Num(1)), ("b", Num(2)), ("a", Num(3)))
+        self.assertEqual(evaluate(Get(literal, "a")), Normal(NumV(3)))
+        self.assertEqual(render_value(eval_expr(literal)), "{a: 3, b: 2}")
+        self.assertTrue(check_semantic_preservation(literal))
+
+    def test_spread_of_non_objects_copies_nothing(self) -> None:
+        for base in (NullLit(), UndefLit(), Num(5)):
+            expr = ObjExtend(base, "k", Num(1))
+            self.assertEqual(evaluate(expr), Normal(ObjV((("k", NumV(1)),))))
+            self.assertTrue(check_semantic_preservation(expr))
+
+    def test_member_access_on_nullish_throws_type_error(self) -> None:
+        for base in (NullLit(), UndefLit()):
+            expr = Get(base, "a")
+            self.assertEqual(evaluate(expr), Thrown(TYPE_ERROR))
+            self.assertEqual(execute(compile_expr(expr)), MThrow(TYPE_ERROR))
+            self.assertTrue(check_semantic_preservation(expr))
+        # Primitives other than null/undefined have no properties in the pearl (no prototypes).
+        self.assertEqual(evaluate(Get(Num(1), "a")), Normal(UNDEF))
+
+    def test_optional_chain_short_circuits_whole_chain(self) -> None:
+        # null?.a.b is undefined: the later plain `.b` is skipped too.
+        expr = OptGet(NullLit(), "a", ("b",))
+        self.assertEqual(evaluate(expr), Normal(UNDEF))
+        self.assertEqual(execute(compile_expr(expr)), MNormal((UNDEF,)))
+        self.assertTrue(check_semantic_preservation(expr))
+
+    def test_parenthesized_optional_chain_does_not_short_circuit_outer_access(self) -> None:
+        # (null?.a).b throws, because the parentheses end the optional chain.
+        expr = Get(OptGet(NullLit(), "a"), "b")
+        self.assertEqual(evaluate(expr), Thrown(TYPE_ERROR))
+        self.assertTrue(check_semantic_preservation(expr))
+
+    def test_optional_chain_on_object(self) -> None:
+        expr = OptGet(obj(("a", obj(("b", Num(7))))), "a", ("b",))
+        self.assertEqual(evaluate(expr), Normal(NumV(7)))
+        self.assertTrue(check_semantic_preservation(expr))
+        # Only the base is guarded: a missing intermediate property still throws on the next `.`.
+        missing = OptGet(obj(("a", Num(1))), "x", ("y",))
+        self.assertEqual(evaluate(missing), Thrown(TYPE_ERROR))
+        self.assertTrue(check_semantic_preservation(missing))
+
+    def test_optional_chain_compiles_to_guarded_block(self) -> None:
+        program = compile_expr(OptGet(NullLit(), "a", ("b", "c")))
+        self.assertEqual(program[-1], IOptBlock((IGet("a"), IGet("b"), IGet("c"))))
+
+    def test_nested_optional_chains(self) -> None:
+        # a?.b?.c with a = {b: null}
+        expr = OptGet(OptGet(obj(("b", NullLit())), "b"), "c")
+        self.assertEqual(evaluate(expr), Normal(UNDEF))
+        self.assertTrue(check_semantic_preservation(expr))
+
+    def test_throw_inside_object_literal_and_chain(self) -> None:
+        expr = OptGet(obj(("a", Throw(Num(4)))), "a")
+        self.assertEqual(evaluate(expr), Thrown(NumV(4)))
+        self.assertTrue(check_semantic_preservation(expr))
+
+    def test_throws_expr_for_member_access(self) -> None:
+        self.assertTrue(throws_expr(Get(obj(), "a")))
+        self.assertFalse(throws_expr(OptGet(NullLit(), "a")))
+        self.assertTrue(throws_expr(OptGet(NullLit(), "a", ("b",))))
+        self.assertFalse(throws_expr(obj(("a", Num(1)))))
+
+    def test_null_pattern(self) -> None:
+        expr = MatchConst(Get(obj(("a", NullLit())), "a"), [(PNull(), NumV(1)), (PWildcard(), NumV(0))], NumV(-1))
+        self.assertEqual(evaluate(expr), Normal(NumV(1)))
+        self.assertTrue(check_semantic_preservation(expr))
+
+    def test_parser_for_objects_and_chains(self) -> None:
+        expr = parse_expr(["opt_get", ["obj", [["a", ["obj", [["b", 7]]]]]], "a", "b"])
+        self.assertEqual(evaluate(expr), Normal(NumV(7)))
+        self.assertEqual(evaluate(parse_expr(["opt_get", "null", "a", "b"])), Normal(UNDEF))
+        self.assertEqual(evaluate(parse_expr(["get", "undefined", "a"])), Thrown(TYPE_ERROR))
+        self.assertEqual(
+            evaluate(parse_expr(["match", ["get", ["obj", [["k", "null"]]], "k"], [["null", {"hit": 1}]], 0])),
+            Normal(ObjV((("hit", NumV(1)),))),
+        )
+
+    def test_grid_of_chains(self) -> None:
+        bases = [NullLit(), UndefLit(), Num(3), obj(), obj(("a", NullLit())), obj(("a", obj(("b", Num(1)))))]
+        for base in bases:
+            for rest in ((), ("b",), ("b", "c")):
+                for expr in (OptGet(base, "a", rest), Get(OptGet(base, "a"), "b"), Get(base, "a")):
+                    self.assertTrue(check_semantic_preservation(expr), expr)
+        self.assertEqual(NULL, eval_expr(NullLit()))
 
 
 if __name__ == "__main__":
