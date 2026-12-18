@@ -9,7 +9,7 @@ A verified JavaScript compiler should track the way JavaScript evolves. TC39's p
 ## How this prototype aligns
 
 1. **Explicit scope**
-   - This pearl verifies arithmetic plus small optional-chaining/pattern-matching subsets.
+   - This pearl verifies arithmetic plus small optional-chaining, `throw`-expression and pattern-matching subsets.
    - A narrow scope keeps proofs maintainable as the language grows.
 
 2. **Traceable evolution**
@@ -30,16 +30,21 @@ This table tracks how language features map into ScriptCert artifacts and proof 
 | Feature | TC39 link | Stage snapshot | ScriptCert status | Spec/code refs | Proof status | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | Arithmetic expressions (`Number`, `+`, `-`, `*`, unary `-`) | Baseline ECMAScript (no active proposal link) | Included in standard | Implemented | `coq/JsPearl.v`, `src/scriptcert.py` | `compile_correct` proved | Current verified core |
-| Optional chaining (`?.`) | https://github.com/tc39/proposal-optional-chaining | Standardized (ES2020) | Implemented (subset) | `coq/JsPearl.v`, `src/scriptcert.py` | `compile_correct` proved | Modeled as `some`/`opt_chain` for short-circuit behavior |
-| Pattern matching | https://github.com/tc39/proposal-pattern-matching | Proposal; verify live stage upstream | Implemented (constant-result subset) | `coq/JsPearl.v`, `src/scriptcert.py` | `compile_correct` proved | Models first-match selection over already evaluated values; syntax churn outside this subset does not force a proof change here |
+| Optional chaining (`?.`) | https://github.com/tc39/proposal-optional-chaining | Finished (ES2020) | Implemented (subset) | `ESome`, `EOptChain` in `coq/JsPearl.v`; `src/scriptcert.py` | `compile_correct` proved | Modeled as `some`/`opt_chain` for short-circuit behavior |
+| `throw` expressions | https://github.com/tc39/proposal-throw-expressions | Stage 2 | Implemented (throw in expression position; no `catch`) | `EThrow`/`IThrow` in `coq/JsPearl.v`; `Throw`/`IThrow` in `src/scriptcert.py` | `compile_correct`, `compile_correct_throw_free`, `throws_expr_false_implies_eval_normal` proved | Completion records (`CNormal`/`CThrow`) and thrown machine states (`MThrow`); abrupt completion propagates left to right |
+| Pattern matching | https://github.com/tc39/proposal-pattern-matching | Stage 1 | Implemented (constant-result subset) | `EMatchConst` in `coq/JsPearl.v`; `src/scriptcert.py` | `compile_correct` proved | Models first-match selection over already evaluated values; syntax churn outside this subset does not force a proof change here |
 
-Stages change over time; this matrix treats the TC39 repository as the source of truth.
+Stage snapshot: `tc39/proposals` commit `442c38c` (2026-12-02). Stages change over time; this matrix treats the TC39 repository as the source of truth, and `docs/tc39_manifest.json` records the exact expected stage for each row.
 
 ## Local audit result
 
-- The repository's implemented TC39-linked surface is still internally aligned across `coq/JsPearl.v`, `src/scriptcert.py`, and `tests/test_scriptcert.py`.
-- No proof delta was identified for the currently modeled subset: arithmetic, the `some`/`opt_chain` pearl encoding of optional chaining, and constant-result pattern matching.
-- A proof update becomes necessary when this repo adopts additional TC39 semantics, not merely when an upstream proposal changes stage labels or surface syntax outside the modeled subset.
+Audited against `tc39/proposals` `442c38c` (2026-12-02):
+
+- **Gap found and closed:** `coq/JsPearl.v` had gained `EThrow` with completion records, which models the Stage 2 `throw` expressions proposal. That proposal was missing from the manifest, this matrix and the README, and the Python mirror had no throw. It is now traced in all of them, and `src/scriptcert.py` mirrors the completion semantics.
+- **Auditor fixed:** the old auditor indexed none of the 45 Stage 2, 2.7 and 3 proposals in the upstream `README.md`. Their reference-link definitions sit under the "Contributing" heading, so no stage was assigned to them. The auditor also mapped "Stage 2.7" to "stage 2" and accepted the catch-all status `"proposal"`, so a stage change would not be reported. All three problems are fixed and covered by tests.
+- **No proof delta:** `compile_correct` already covers every modelled feature (arithmetic, the `some`/`opt_chain` encoding of optional chaining, `throw` expressions, constant-result pattern matching). The only change to `coq/JsPearl.v` is a traceability comment; the file compiles and its main theorems are closed under the global context (no axioms).
+- **Ongoing guard:** the audit now fails if any `Inductive expr` constructor is not traced by exactly one manifest row. Adopting new TC39 semantics in the proof therefore requires a matching manifest and matrix update.
+- A proof update becomes necessary when this repo adopts additional TC39 semantics, not merely when an upstream proposal changes stage labels or surface syntax outside the modeled subset. When the audit reports a stage change, update `expected_status` and this matrix after checking that the modelled subset still matches.
 
 ## Direct verification workflow
 
@@ -51,7 +56,7 @@ Verifier:
 python3 -m src.tc39_audit
 ```
 
-The verifier prefers a local checkout at `vendor/tc39-proposals` when present; otherwise it fetches the canonical TC39 proposal index from GitHub.
+The verifier prefers a local checkout at `vendor/tc39-proposals` when present; otherwise it fetches the canonical TC39 proposal index from GitHub. Only proposals hosted under `github.com/tc39/` are indexed. Several Stage 0 and 1 proposals live in personal repositories, so a manifest row must use the `tc39/` repository URL.
 
 ### Using a submodule
 

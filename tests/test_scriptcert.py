@@ -4,9 +4,12 @@ import unittest
 
 from src.scriptcert import (
     Add,
+    MNormal,
+    MThrow,
     MatchConst,
     Mul,
     Neg,
+    Normal,
     Num,
     NumV,
     OptChain,
@@ -15,13 +18,20 @@ from src.scriptcert import (
     PUndef,
     PWildcard,
     SomeExpr,
+    SomeV,
     Sub,
+    Throw,
+    ThrowCompletion,
+    Thrown,
     UNDEF,
     check_semantic_preservation,
     compile_expr,
     eval_expr,
+    evaluate,
+    execute,
     parse_expr,
     run_program,
+    throws_expr,
 )
 
 
@@ -121,6 +131,64 @@ class ScriptCertTests(unittest.TestCase):
             )
             self.assertEqual(eval_expr(expr), NumV(a + 1))
             self.assertTrue(check_semantic_preservation(expr))
+
+    def test_throw_expression(self) -> None:
+        expr = Throw(Num(7))
+        self.assertEqual(evaluate(expr), Thrown(NumV(7)))
+        self.assertEqual(execute(compile_expr(expr)), MThrow(NumV(7)))
+        self.assertTrue(check_semantic_preservation(expr))
+        with self.assertRaises(ThrowCompletion) as ctx:
+            eval_expr(expr)
+        self.assertEqual(ctx.exception.value, NumV(7))
+        with self.assertRaises(ThrowCompletion):
+            run_program(compile_expr(expr))
+
+    def test_throw_propagates_left_to_right(self) -> None:
+        # The left operand's throw wins and the right operand is never evaluated (Coq bind2_completion).
+        expr = Add(Throw(Num(1)), Throw(Num(2)))
+        self.assertEqual(evaluate(expr), Thrown(NumV(1)))
+        self.assertEqual(execute(compile_expr(expr)), MThrow(NumV(1)))
+        self.assertTrue(check_semantic_preservation(expr))
+
+        right_only = Mul(Num(3), Throw(SomeExpr(Num(4))))
+        self.assertEqual(evaluate(right_only), Thrown(SomeV(NumV(4))))
+        self.assertTrue(check_semantic_preservation(right_only))
+
+    def test_throw_through_unary_optional_chain_and_match(self) -> None:
+        for expr in (
+            Neg(Throw(Num(5))),
+            SomeExpr(Throw(Num(5))),
+            OptChain(Throw(Num(5))),
+            MatchConst(Throw(Num(5)), [(PWildcard(), NumV(0))], NumV(1)),
+        ):
+            self.assertEqual(evaluate(expr), Thrown(NumV(5)))
+            self.assertTrue(check_semantic_preservation(expr))
+
+    def test_throw_free_programs_complete_normally(self) -> None:
+        # Executable instance of Coq compile_correct_throw_free.
+        expr = Sub(Mul(Num(3), Num(5)), Neg(Num(2)))
+        self.assertFalse(throws_expr(expr))
+        self.assertEqual(evaluate(expr), Normal(NumV(17)))
+        self.assertEqual(execute(compile_expr(expr)), MNormal((NumV(17),)))
+        self.assertTrue(throws_expr(Add(Num(1), Throw(Num(0)))))
+
+    def test_execute_preserves_initial_stack(self) -> None:
+        # Executable instance of Coq compile_correct_aux on a non-empty stack.
+        program = compile_expr(Add(Num(2), Num(3)))
+        self.assertEqual(execute(program, MNormal((NumV(9),))), MNormal((NumV(5), NumV(9))))
+        self.assertEqual(execute(program, MThrow(NumV(1))), MThrow(NumV(1)))
+
+    def test_parser_for_throw(self) -> None:
+        expr = parse_expr(["match", ["throw", ["some", 3]], [["_", 1]], 0])
+        self.assertEqual(evaluate(expr), Thrown(SomeV(NumV(3))))
+        self.assertTrue(check_semantic_preservation(expr))
+
+    def test_grid_with_throws(self) -> None:
+        leaves = [Num(1), Num(-2), Throw(Num(3)), Throw(Num(4)), SomeExpr(Num(0))]
+        for a in leaves:
+            for b in leaves:
+                for expr in (Add(a, b), Sub(a, b), Mul(a, b), OptChain(Add(a, b))):
+                    self.assertTrue(check_semantic_preservation(expr))
 
 
 if __name__ == "__main__":

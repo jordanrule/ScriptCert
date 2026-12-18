@@ -42,7 +42,8 @@ Inductive machine_state : Type :=
 
 ## New Expression Constructors & Instructions
 
-- **`EThrow : expr → expr`** — throw an exception
+- **`EThrow : expr → expr`** — throw an exception in expression position
+  ([TC39 `throw` expressions proposal](https://github.com/tc39/proposal-throw-expressions), Stage 2 at `tc39/proposals` `442c38c`, 2026-12-02)
 - **`IThrow : instr`** — throw instruction for the target machine
 
 ## Updated Core Theorems
@@ -114,17 +115,18 @@ Lemma compile_never_stuck : forall e st,
 
 These extensions follow ECMAScript specification patterns:
 
-1. **Completion Records:** ECMA-262 §6.2.3 defines completions as core control-flow mechanism.
-2. **Abrupt Completion Propagation:** §6.2.3 specifies how throws propagate through expression evaluation and statement execution.
+1. **Completion Records:** ECMA-262's "The Completion Record Specification Type" defines completions as the core control-flow mechanism.
+2. **Abrupt Completion Propagation:** ECMA-262's `ReturnIfAbrupt` / `?` shorthand specifies how throws propagate through expression evaluation. ECMA-262 only allows `throw` as a statement; using it as an *expression* (`EThrow`) follows the Stage 2 `throw` expressions proposal and is traced in `docs/tc39_manifest.json`.
 3. **Determinism:** Specifications are deterministic by design; our proof reflects this guarantee.
 4. **Progress:** Well-formed programs do not "get stuck" — this is assumed in the spec.
 
 ## Compatibility with Python Implementation
 
-The Coq proof updates remain **compatible** with `src/scriptcert.py`:
-- Completion semantics are transparent to existing AST/compiler tests.
-- Python can implement the throw instruction as a no-op or runtime error if desired.
-- The throw-free fragment (current `scriptcert.py` subset) continues to compile and execute identically.
+`src/scriptcert.py` mirrors the completion semantics:
+- `evaluate` returns `Normal(v)` / `Thrown(v)` (Coq `eval`), and `execute` returns `MNormal(stack)` / `MThrow(v)` (Coq `run`).
+- `Throw` / `IThrow` mirror `EThrow` / `IThrow`, and `throws_expr` mirrors the Coq predicate.
+- `check_semantic_preservation` checks the executable form of `compile_correct`: `execute(compile(e)) == continue_with(evaluate(e), ())`.
+- `eval_expr` / `run_program` keep their value-returning signatures for the throw-free fragment and raise `ThrowCompletion` on an abrupt completion.
 
 ## Future Directions
 

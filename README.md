@@ -24,24 +24,28 @@ The current pearl models a tiny JavaScript-like expression language:
 - multiplication (`a * b`)
 - unary negation (`-a`)
 - optional chaining on `some(...)` wrappers (`receiver?.value` as `opt_chain`)
+- `throw` in expression position (`throw`), with ECMAScript-style completion records
+  so an abrupt completion propagates left to right through every enclosing expression
 - pattern matching with constant branch results (`match`)
 
-The compiler translates expressions into a stack-machine program.
+The compiler translates expressions into a stack-machine program whose machine state is either a normal stack or a thrown value.
 
-In `coq/JsPearl.v`, we prove that running compiled code yields the same value as directly evaluating the source expression:
+In `coq/JsPearl.v`, we prove that running compiled code produces the same completion as directly evaluating the source expression:
 
-`run (compile e) [] = Some [eval e]`
+`run (compile e) (MNormal []) = Some (continue_with (eval e) [])`
 
-This is the central semantic-preservation theorem for this miniature compiler.
+Here `eval e` is a completion (`CNormal v` or `CThrow v`), and `continue_with` maps it to the matching machine state (`MNormal [v]` or `MThrow v`). This is the central semantic-preservation theorem for this miniature compiler. The proof also covers `compile_correct_throw_free` (throw-free programs end with exactly `MNormal [v]`), determinism, and progress (`compile_never_stuck`); see `PROOF_EXTENSIONS.md`.
 
-A local audit of the TC39-linked surface in this repository found no semantic drift that requires changing `compile_correct`; the current proof still matches the implemented optional-chaining and constant-result pattern-matching subsets.
+An audit against `tc39/proposals` (snapshot `442c38c`, 2026-12-02) found that the proof was ahead of its documentation: `EThrow` models the Stage 2 `throw` expressions proposal but was not listed. The manifest and docs now trace it. `compile_correct` needed no change; it already covers all four modelled features. The audit now fails if any `expr` constructor in the proof is not traced by the manifest.
 
 ## Repository layout
 
 - `coq/JsPearl.v`: AST, source semantics, target machine, compiler, and correctness proof.
-- `src/scriptcert.py`: executable mirror of the same definitions.
+- `src/scriptcert.py`: executable mirror of the same definitions, including completions and thrown machine states.
+- `src/tc39_audit.py`: checks `docs/tc39_manifest.json` against `tc39/proposals` and against the proof's `expr` constructors.
 - `src/main.py`: small CLI for compiling and running sample expressions.
 - `tests/test_scriptcert.py`: regression and property-style checks over sample trees.
+- `tests/test_tc39_audit.py`: auditor tests, using fixtures in the real upstream layout.
 - `docs/COMPCERT_NOTES.md`: CompCert best-practice notes used in this pearl.
 - `docs/TC39_NOTES.md`: TC39 process notes plus the feature-trace matrix.
 - `THIRD_PARTY_NOTICES.md`: third-party standards/process attributions.
@@ -55,6 +59,7 @@ Canonical matrix: `docs/TC39_NOTES.md`
 | --- | --- | --- |
 | Arithmetic expressions (`Number`, `+`, `-`, `*`, unary `-`) | Implemented | `compile_correct` proved |
 | Optional chaining (`?.`) | Implemented (pearl subset) | `compile_correct` proved |
+| `throw` expressions | Implemented (throw in expression position; no `catch`) | `compile_correct`, `compile_correct_throw_free` proved |
 | Pattern matching | Implemented (constant-result pearl subset) | `compile_correct` proved |
 
 ## Quick start
@@ -74,25 +79,33 @@ python3 src/main.py --expr '["match", ["opt_chain", ["some", ["add", 3, 4]]], [[
 Expression forms currently supported:
 - arithmetic: `add`, `sub`, `mul`, `neg`
 - optional chaining subset: `some`, `opt_chain`
+- throw expressions: `throw` (for example `["add", 1, ["throw", 9]]`)
 - pattern matching subset: `match` with arms `[[pattern, constantValue], ...]`
 
 Expected output includes:
-- source evaluation result,
+- source completion (`normal(...)` or `throw(...)`),
 - emitted stack instructions,
-- target execution result,
+- target machine state,
 - a semantic-preservation check.
 
 ## Coq proof check (optional)
 
-If Coq is installed:
+With Rocq 9.x installed (it provides the `Stdlib` library prefix):
 
 ```bash
 coqc coq/JsPearl.v
 ```
 
+Older Coq releases that lack the `Stdlib` prefix (for example 8.18) reject `From Stdlib Require`. Check a copy that uses `From Coq Require` instead; the proof is otherwise unchanged and has been checked with Coq 8.18.
+
 ## Verify against TC39 directly
 
-This repo now includes a machine-readable TC39 manifest in `docs/tc39_manifest.json` and a verifier in `src/tc39_audit.py`.
+This repo includes a machine-readable TC39 manifest in `docs/tc39_manifest.json` and a verifier in `src/tc39_audit.py`. The verifier checks that:
+
+- every proposal-backed manifest row is at its **exact** expected stage upstream (`stage 0`, `stage 1`, `stage 2`, `stage 2.7`, `stage 3`, `finished` or `inactive`), so a proposal changing stage is reported;
+- baseline ECMAScript rows have no proposal URL;
+- every `Inductive expr` constructor in `coq/JsPearl.v` is traced by exactly one manifest row, so a new language form cannot enter the proof without a TC39 trace;
+- every upstream index file actually yields proposals, so a change in upstream format fails the audit instead of being skipped.
 
 Run a direct check against the live `tc39/proposals` repository:
 

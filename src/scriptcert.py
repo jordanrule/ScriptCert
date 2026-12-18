@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Sequence, Tuple, Union
+from typing import List, Optional, Sequence, Tuple, Union
 
 
 @dataclass(frozen=True)
@@ -62,6 +62,13 @@ class OptChain:
 
 
 @dataclass(frozen=True)
+class Throw:
+    """`throw` in expression position (TC39 proposal-throw-expressions); mirrors Coq `EThrow`."""
+
+    value: "Expr"
+
+
+@dataclass(frozen=True)
 class PNum:
     value: int
 
@@ -92,7 +99,7 @@ class MatchConst:
     default: Value
 
 
-Expr = Union[Num, Add, Sub, Mul, Neg, SomeExpr, OptChain, MatchConst]
+Expr = Union[Num, Add, Sub, Mul, Neg, SomeExpr, OptChain, Throw, MatchConst]
 
 
 @dataclass(frozen=True)
@@ -131,12 +138,60 @@ class IOptChain:
 
 
 @dataclass(frozen=True)
+class IThrow:
+    pass
+
+
+@dataclass(frozen=True)
 class IMatchConst:
     arms: List[MatchArm]
     default: Value
 
 
-Instr = Union[Push, IAdd, ISub, IMul, INeg, IMakeSome, IOptChain, IMatchConst]
+Instr = Union[Push, IAdd, ISub, IMul, INeg, IMakeSome, IOptChain, IThrow, IMatchConst]
+
+
+# Completion records (Coq `completion`): every evaluation ends normally or abruptly.
+@dataclass(frozen=True)
+class Normal:
+    value: Value
+
+
+@dataclass(frozen=True)
+class Thrown:
+    value: Value
+
+
+Completion = Union[Normal, Thrown]
+
+
+# Machine states (Coq `machine_state`).
+@dataclass(frozen=True)
+class MNormal:
+    stack: Tuple[Value, ...]
+
+
+@dataclass(frozen=True)
+class MThrow:
+    value: Value
+
+
+MachineState = Union[MNormal, MThrow]
+
+
+class ThrowCompletion(Exception):
+    """Raised by the value-returning helpers when evaluation completes abruptly."""
+
+    def __init__(self, value: Value) -> None:
+        super().__init__(f"uncaught throw: {render_value(value)}")
+        self.value = value
+
+
+def continue_with(completion: Completion, stack: Sequence[Value]) -> MachineState:
+    """Coq `continue_with`: the machine state a completion should leave on top of `stack`."""
+    if isinstance(completion, Normal):
+        return MNormal((completion.value,) + tuple(stack))
+    return MThrow(completion.value)
 
 
 def render_value(value: Value) -> str:
@@ -191,23 +246,63 @@ def select_branch_value(value: Value, arms: Sequence[MatchArm], default: Value) 
     return default
 
 
-def eval_expr(expr: Expr) -> Value:
+def evaluate(expr: Expr) -> Completion:
+    """Source semantics; mirrors Coq `eval` (left-to-right, abrupt completions short-circuit)."""
     if isinstance(expr, Num):
-        return NumV(expr.value)
-    if isinstance(expr, Add):
-        return _lift_binop(eval_expr(expr.left), eval_expr(expr.right), "add")
-    if isinstance(expr, Sub):
-        return _lift_binop(eval_expr(expr.left), eval_expr(expr.right), "sub")
-    if isinstance(expr, Mul):
-        return _lift_binop(eval_expr(expr.left), eval_expr(expr.right), "mul")
-    if isinstance(expr, Neg):
-        return _lift_neg(eval_expr(expr.value))
-    if isinstance(expr, SomeExpr):
-        return SomeV(eval_expr(expr.value))
+        return Normal(NumV(expr.value))
+    if isinstance(expr, (Add, Sub, Mul)):
+        left = evaluate(expr.left)
+        if isinstance(left, Thrown):
+            return left
+        right = evaluate(expr.right)
+        if isinstance(right, Thrown):
+            return right
+        op = "add" if isinstance(expr, Add) else "sub" if isinstance(expr, Sub) else "mul"
+        return Normal(_lift_binop(left.value, right.value, op))
+    if isinstance(expr, (Neg, SomeExpr, OptChain, Throw, MatchConst)):
+        inner_expr = (
+            expr.receiver if isinstance(expr, OptChain)
+            else expr.scrutinee if isinstance(expr, MatchConst)
+            else expr.value
+        )
+        inner = evaluate(inner_expr)
+        if isinstance(inner, Thrown):
+            return inner
+        value = inner.value
+        if isinstance(expr, Neg):
+            return Normal(_lift_neg(value))
+        if isinstance(expr, SomeExpr):
+            return Normal(SomeV(value))
+        if isinstance(expr, OptChain):
+            return Normal(_opt_chain_value(value))
+        if isinstance(expr, Throw):
+            return Thrown(value)
+        return Normal(select_branch_value(value, expr.arms, expr.default))
+    raise TypeError(f"Unknown expression node: {expr!r}")
+
+
+def eval_expr(expr: Expr) -> Value:
+    """Value of a normally completing expression; raises `ThrowCompletion` on an abrupt one."""
+    completion = evaluate(expr)
+    if isinstance(completion, Thrown):
+        raise ThrowCompletion(completion.value)
+    return completion.value
+
+
+def throws_expr(expr: Expr) -> bool:
+    """Mirrors Coq `throws_expr`: a static over-approximation of possible abrupt completion."""
+    if isinstance(expr, Num):
+        return False
+    if isinstance(expr, (Add, Sub, Mul)):
+        return throws_expr(expr.left) or throws_expr(expr.right)
+    if isinstance(expr, Throw):
+        return True
     if isinstance(expr, OptChain):
-        return _opt_chain_value(eval_expr(expr.receiver))
+        return throws_expr(expr.receiver)
     if isinstance(expr, MatchConst):
-        return select_branch_value(eval_expr(expr.scrutinee), expr.arms, expr.default)
+        return throws_expr(expr.scrutinee)
+    if isinstance(expr, (Neg, SomeExpr)):
+        return throws_expr(expr.value)
     raise TypeError(f"Unknown expression node: {expr!r}")
 
 
@@ -226,63 +321,87 @@ def compile_expr(expr: Expr) -> List[Instr]:
         return compile_expr(expr.value) + [IMakeSome()]
     if isinstance(expr, OptChain):
         return compile_expr(expr.receiver) + [IOptChain()]
+    if isinstance(expr, Throw):
+        return compile_expr(expr.value) + [IThrow()]
     if isinstance(expr, MatchConst):
         return compile_expr(expr.scrutinee) + [IMatchConst(expr.arms, expr.default)]
     raise TypeError(f"Unknown expression node: {expr!r}")
 
 
-def run_program(program: Sequence[Instr]) -> List[Value]:
-    stack: List[Value] = []
+def execute(program: Sequence[Instr], initial: Optional[MachineState] = None) -> MachineState:
+    """Target semantics; mirrors Coq `run`. A thrown state halts execution."""
+    state: MachineState = MNormal(()) if initial is None else initial
+    if isinstance(state, MThrow):
+        return state
+    # Coq stacks grow at the head; keep the Python list top-at-end and convert at the boundary.
+    stack: List[Value] = list(reversed(state.stack))
     for instr in program:
-        if isinstance(instr, Push):
-            stack.append(instr.value)
-        elif isinstance(instr, IAdd):
-            if len(stack) < 2:
-                raise ValueError("Malformed program: IAdd needs two operands")
-            right = stack.pop()
-            left = stack.pop()
-            stack.append(_lift_binop(left, right, "add"))
-        elif isinstance(instr, ISub):
-            if len(stack) < 2:
-                raise ValueError("Malformed program: ISub needs two operands")
-            right = stack.pop()
-            left = stack.pop()
-            stack.append(_lift_binop(left, right, "sub"))
-        elif isinstance(instr, IMul):
-            if len(stack) < 2:
-                raise ValueError("Malformed program: IMul needs two operands")
-            right = stack.pop()
-            left = stack.pop()
-            stack.append(_lift_binop(left, right, "mul"))
-        elif isinstance(instr, INeg):
+        if isinstance(instr, IThrow):
             if not stack:
-                raise ValueError("Malformed program: INeg needs one operand")
-            value = stack.pop()
-            stack.append(_lift_neg(value))
-        elif isinstance(instr, IMakeSome):
-            if not stack:
-                raise ValueError("Malformed program: IMakeSome needs one operand")
-            value = stack.pop()
-            stack.append(SomeV(value))
-        elif isinstance(instr, IOptChain):
-            if not stack:
-                raise ValueError("Malformed program: IOptChain needs one operand")
-            value = stack.pop()
-            stack.append(_opt_chain_value(value))
-        elif isinstance(instr, IMatchConst):
-            if not stack:
-                raise ValueError("Malformed program: IMatchConst needs one operand")
-            value = stack.pop()
-            stack.append(select_branch_value(value, instr.arms, instr.default))
-        else:
-            raise TypeError(f"Unknown instruction: {instr!r}")
-    return stack
+                raise ValueError("Malformed program: IThrow needs one operand")
+            return MThrow(stack.pop())
+        _step_normal(instr, stack)
+    return MNormal(tuple(reversed(stack)))
+
+
+def run_program(program: Sequence[Instr]) -> List[Value]:
+    """Final stack (bottom first) of a normally completing program; raises `ThrowCompletion` otherwise."""
+    state = execute(program)
+    if isinstance(state, MThrow):
+        raise ThrowCompletion(state.value)
+    return list(reversed(state.stack))
+
+
+def _step_normal(instr: Instr, stack: List[Value]) -> None:
+    """One non-throwing machine step on a normal stack (top at the end of the list)."""
+    if isinstance(instr, Push):
+        stack.append(instr.value)
+    elif isinstance(instr, IAdd):
+        if len(stack) < 2:
+            raise ValueError("Malformed program: IAdd needs two operands")
+        right = stack.pop()
+        left = stack.pop()
+        stack.append(_lift_binop(left, right, "add"))
+    elif isinstance(instr, ISub):
+        if len(stack) < 2:
+            raise ValueError("Malformed program: ISub needs two operands")
+        right = stack.pop()
+        left = stack.pop()
+        stack.append(_lift_binop(left, right, "sub"))
+    elif isinstance(instr, IMul):
+        if len(stack) < 2:
+            raise ValueError("Malformed program: IMul needs two operands")
+        right = stack.pop()
+        left = stack.pop()
+        stack.append(_lift_binop(left, right, "mul"))
+    elif isinstance(instr, INeg):
+        if not stack:
+            raise ValueError("Malformed program: INeg needs one operand")
+        value = stack.pop()
+        stack.append(_lift_neg(value))
+    elif isinstance(instr, IMakeSome):
+        if not stack:
+            raise ValueError("Malformed program: IMakeSome needs one operand")
+        value = stack.pop()
+        stack.append(SomeV(value))
+    elif isinstance(instr, IOptChain):
+        if not stack:
+            raise ValueError("Malformed program: IOptChain needs one operand")
+        value = stack.pop()
+        stack.append(_opt_chain_value(value))
+    elif isinstance(instr, IMatchConst):
+        if not stack:
+            raise ValueError("Malformed program: IMatchConst needs one operand")
+        value = stack.pop()
+        stack.append(select_branch_value(value, instr.arms, instr.default))
+    else:
+        raise TypeError(f"Unknown instruction: {instr!r}")
 
 
 def check_semantic_preservation(expr: Expr) -> bool:
-    source = eval_expr(expr)
-    target_stack = run_program(compile_expr(expr))
-    return target_stack == [source]
+    """Executable instance of Coq `compile_correct`:
+    run (compile e) (MNormal []) = Some (continue_with (eval e) [])."""
+    return execute(compile_expr(expr)) == continue_with(evaluate(expr), ())
 
 
 def parse_value(node: object) -> Value:
@@ -336,6 +455,10 @@ def parse_expr(node: object) -> Expr:
             if len(node) != 2:
                 raise ValueError("opt_chain expects [\"opt_chain\", receiver]")
             return OptChain(parse_expr(node[1]))
+        if op == "throw":
+            if len(node) != 2:
+                raise ValueError("throw expects [\"throw\", value]")
+            return Throw(parse_expr(node[1]))
         if op == "match":
             if len(node) != 4 or not isinstance(node[2], list):
                 raise ValueError("match expects [\"match\", scrutinee, arms, default]")
@@ -346,7 +469,7 @@ def parse_expr(node: object) -> Expr:
                     raise ValueError("Each match arm must be [pattern, value]")
                 arms.append((parse_pattern(arm[0]), parse_value(arm[1])))
             return MatchConst(scrutinee, arms, parse_value(node[3]))
-        raise ValueError("Only add/sub/mul/neg/some/opt_chain/match forms are supported")
+        raise ValueError("Only add/sub/mul/neg/some/opt_chain/throw/match forms are supported")
     raise ValueError(f"Unsupported expression encoding: {node!r}")
 
 
@@ -367,9 +490,23 @@ def render_program(program: Sequence[Instr]) -> List[str]:
             rendered.append("IMAKE_SOME")
         elif isinstance(instr, IOptChain):
             rendered.append("IOPT_CHAIN")
+        elif isinstance(instr, IThrow):
+            rendered.append("ITHROW")
         elif isinstance(instr, IMatchConst):
             rendered.append(f"IMATCH_CONST arms={len(instr.arms)} default={render_value(instr.default)}")
         else:
             raise TypeError(f"Unknown instruction: {instr!r}")
     return rendered
 
+
+
+def render_completion(completion: Completion) -> str:
+    if isinstance(completion, Normal):
+        return f"normal({render_value(completion.value)})"
+    return f"throw({render_value(completion.value)})"
+
+
+def render_state(state: MachineState) -> str:
+    if isinstance(state, MNormal):
+        return "normal[" + ", ".join(render_value(v) for v in state.stack) + "]"
+    return f"throw({render_value(state.value)})"

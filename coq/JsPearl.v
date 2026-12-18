@@ -61,7 +61,15 @@ Definition bind2_completion
   (k : value -> value -> completion) : completion :=
   bind_completion ca (fun va => bind_completion cb (fun vb => k va vb)).
 
-(* Tiny JavaScript-like expression language. *)
+(* Tiny JavaScript-like expression language.
+
+   TC39 traceability (machine-checked by src/tc39_audit.py against docs/tc39_manifest.json;
+   every constructor below must be claimed by exactly one manifest row):
+   - ENum, EAdd, ESub, EMul, ENeg: baseline ECMAScript arithmetic.
+   - ESome, EOptChain: optional chaining, tc39/proposal-optional-chaining (finished, ES2020).
+   - EThrow: throw in expression position, tc39/proposal-throw-expressions (Stage 2).
+     Abrupt completion propagates left to right through every enclosing form.
+   - EMatchConst: constant-result subset of tc39/proposal-pattern-matching (Stage 1). *)
 Inductive expr : Type :=
 | ENum : Z -> expr
 | EAdd : expr -> expr -> expr
